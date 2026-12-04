@@ -1,0 +1,163 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage[colorlinks=true,linkcolor=black,urlcolor=blue!50!black,citecolor=black]{hyperref}
+\usepackage{fancyvrb}
+\makeatletter\g@addto@macro\UrlBreaks{\do\_\do\/\do\.}\makeatother
+\urlstyle{tt}
+
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\parskip}{4pt}
+\setlength{\parindent}{0pt}
+
+\title{What Lean Verifies and What It Does Not:\\
+An Audit of an AI-Generated Navier--Stokes Blow-Up Proof}
+\author{Carlos Mario Acevedo Carvajal\\
+\small Independent researcher, Cartagena, Colombia\\
+\small ORCID \href{https://orcid.org/0009-0001-7247-1288}{0009-0001-7247-1288}\quad
+\href{mailto:carlosmario2791@gmail.com}{carlosmario2791@gmail.com}}
+\date{3 December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent On 8 September 2026, OpenAI released a written proof of finite-time blow-up for the 3D incompressible Navier--Stokes equations with a smooth applied force, together with a Lean~4 formalization. This note audits what that release establishes. On a fresh clone of the repository at commit \texttt{f9e8bc5}, the Lean challenge statement matches the Clay problem's alternatives (C) and (D) clause by clause, including Clay's erratum on periodic pressure. The solution modules contain no \texttt{sorry}, no added axioms and no unsafe constructs. I also located in the code two mismatches reported by Bastounis, Circelli and Hansen between the written proof and the formalization: Lemma~8.6 and the pressure-flux bound (10.19). Conclusion: if the formalization compiles against the challenge, the Lean theorem proves (C) and (D); it does not certify the written argument. I did not recompile the project.
+\end{abstract}
+
+\section{The claim}
+
+OpenAI states that an internal system produced an analytical proof and a Lean formalization showing that an initially smooth fluid at rest, under a smooth applied force and with finite energy, develops a singularity in finite time. It presents this as establishing statement (C), and also (D), of the official Millennium Prize formulation~\cite{openai}.
+
+The audited release:
+\begin{itemize}
+\item \textbf{Repository:} \texttt{openai/NavierStokesAndEuler}~\cite{repo}, commit \texttt{f9e8bc5} (dated 10 September 2026), the same commit analyzed in~\cite{bch}.
+\item \textbf{Size:} 2,659 Lean files and 641,332 lines, counted on a fresh clone.
+\item \textbf{Toolchain:} \texttt{leanprover/lean4:v4.34.0-rc2}.
+\item \textbf{Verification route:} the Comparator tool checks two solution theorems against a reference challenge adapted from Google DeepMind's Formal Conjectures. The only permitted axioms are \texttt{propext}, \texttt{Quot.sound} and \texttt{Classical.choice}.
+\end{itemize}
+
+\section{Statement fidelity: Clay versus the Lean challenge}
+
+The Lean challenge states the Clay problem faithfully for (C) and (D). Every clause below was read directly in \texttt{ComparatorChallenges/NavierStokes.lean} at commit \texttt{f9e8bc5} and compared with Fefferman's official statement~\cite{clay}.
+
+\medskip
+\noindent
+\begin{tabularx}{\linewidth}{@{}L L c@{}}
+\toprule
+\textbf{Clay clause} & \textbf{Lean challenge} & \textbf{Match}\\
+\midrule
+Initial data $u^\circ$ smooth and divergence-free & \texttt{InitialVelocityCondition}: \texttt{smooth}, \texttt{div\_free} & Yes\\
+(1) Momentum equation, $t \ge 0$ & \texttt{navier\_stokes}, with a one-sided time derivative on $[0,\infty)$ & Yes\\
+(2) $\operatorname{div} u = 0$ & \texttt{div\_free} for all $x$ and $t \ge 0$ & Yes\\
+(3) $u(x,0) = u^\circ(x)$ & \texttt{initial\_condition} & Yes\\
+(4) Decay of $u^\circ$ and all its derivatives & \texttt{decay} in \texttt{InitialVelocityConditionDecay} & Yes\\
+(5) Decay of $f$ in space and time & \texttt{ForceConditionDecay}, mixed derivatives on $\mathbb{R}^3 \times [0,\infty)$ & Yes\\
+(6) $p$, $u$ smooth on $\mathbb{R}^3 \times [0,\infty)$ & \texttt{velocity\_smooth}, \texttt{pressure\_smooth} & Yes\\
+(7) Bounded energy & \texttt{integrable} ($L^2$ at each $t$) and \texttt{globally\_bounded\_energy} & Yes\\
+(8)--(9) Periodic data, force decaying in time & \texttt{InitialVelocityConditionPeriodic}, \texttt{ForceConditionPeriodic} & Yes\\
+(10) Periodic velocity, and periodic pressure per Clay's erratum & \texttt{isOnePeriodic\_velocity}, \texttt{isOnePeriodic\_pressure} & Yes\\
+(C), (D): some data admit no solution & $\exists\, u_0, f$ with no solution $(v,p)$, for every $\nu > 0$ & Yes\\
+\bottomrule
+\end{tabularx}
+\medskip
+
+The $L^2$ clause matters: in Lean the integral of a non-integrable function evaluates to $0$, so without it the energy bound could hold vacuously. The solution module's copy of these definitions (\texttt{NavierStokes/ComparatorDefinitions.lean}) is identical to the challenge: 16 declarations, 65 lines of code once comments are removed.
+
+\section{Repository checks}
+
+The solution is free of \texttt{sorry}, added axioms and unsafe constructs. The only \texttt{sorry} tokens sit in the two challenge files, where they mark the theorem statements left open by design. Anyone can reproduce these checks:
+
+\begin{Verbatim}[fontsize=\small,frame=single,framesep=6pt]
+git clone https://github.com/openai/NavierStokesAndEuler.git
+cd NavierStokesAndEuler && git checkout f9e8bc5
+git ls-files '*.lean' | wc -l                        # 2659
+git ls-files '*.lean' | xargs cat | wc -l            # 641332
+git ls-files '*.lean' | xargs grep -nE '\bsorry\b'   # 5 hits
+git ls-files '*.lean' | grep -v '^ComparatorChallenges/' \
+  | xargs grep -nE '\bsorry\b' | wc -l               # 0
+\end{Verbatim}
+
+\noindent
+\begin{tabularx}{\linewidth}{@{}L L@{}}
+\toprule
+\textbf{Check} & \textbf{Result}\\
+\midrule
+\texttt{sorry} in the solution modules & 0\\
+\texttt{sorry} in \texttt{ComparatorChallenges/} & 5: four challenge placeholders (two in \texttt{NavierStokes.lean}, two in \texttt{Euler.lean}) and one comment describing them\\
+\texttt{axiom} declarations & 0\\
+\texttt{admit}, \texttt{native\_decide}, \texttt{implemented\_by}, \texttt{@[extern]}, \texttt{ofReduceBool} & 0 each\\
+Definitions shared by challenge and solution & 16 of 16 identical\\
+\bottomrule
+\end{tabularx}
+\medskip
+
+A plain text search cannot rule out every way to cheat a proof checker. That guarantee comes from compiling the project and running Comparator, which checks the axioms each theorem actually depends on (Section~\ref{sec:lim}).
+
+\section{Written proof versus formalization}
+
+The formalization does not follow the written proof step by step. Bastounis, Circelli and Hansen~\cite{bch} report two mismatches at commit \texttt{f9e8bc5}. I located both declarations in my clone, at the files and lines they cite, and confirmed the differences they describe.
+
+\paragraph{Lemma 8.6, the inverse of $N = v_t \cdot \partial_y$ on the torus.} The paper's estimate (8.19) uses four extra derivatives; the Lean theorem \path{norm_derivativeWord_inverse_le} (\path{NavierStokes/SmoothFamilyTorusInverse.lean}, line 1059) assumes five, through its hypotheses \texttt{xJet (w.length + 5)}:
+\begin{align*}
+\text{Paper (8.19):}\quad & \|N^{-1}F\|_{C^m_y} \le C_m\,\|F\|_{C^{m+4}_y},\\
+\text{Lean:}\quad & \|N^{-1}F\|_{C^m_y} \le K_m\,\|F\|_{C^{m+5}_y}.
+\end{align*}
+The Lean version is a weaker statement than the one the paper claims.
+
+\paragraph{Lemma 10.5, the pressure-flux bound (10.19) in the uniqueness argument.} Here $w$ and $\pi$ are the differences of two solutions' velocities and pressures, $\chi_R = \varphi_R^8$ is a cutoff at scale $R \ge 1$, $A_R = \bigl(\int \chi_R |\nabla w|^2\bigr)^{1/2}$ and $B_R = \|\varphi_R^4 w\|_{L^6}$. The bound and the argument both change. The Lean theorem \path{exists_uniform_actual_pressure_flux_bound} (\path{NavierStokes/R3/PressureFlux.lean}, line 576) holds for every $t \in (0,T)$ and adds a term in $A_R$:
+\begin{align*}
+\text{Paper (10.19), a.e. } t:\quad & \Bigl|\int \pi\, w\cdot\nabla\chi_R\Bigr| \le \frac{C_T}{R}\Bigl[(B_R+1)B_R^{1/2} + R^{-3/4}B_R^{3/4}\Bigr],\\
+\text{Lean, all } t:\quad & \Bigl|\int \pi\, w\cdot\nabla\chi_R\Bigr| \le C_T\Bigl[(B_R^{1/2}+1)\Bigl(\frac{A_R}{R}+\frac{1}{R^2}\Bigr) + R^{-7/4}B_R^{3/4}\Bigr].
+\end{align*}
+According to the authors, the Lean proof avoids the $L^{3/2}$ Riesz-transform bound the paper cites, passing instead through a Sobolev embedding into $L^2$; that step is where $A_R$ enters. The authors make no claim about whether the written proof is correct. Their point is that a compiling formalization says nothing about the written argument it was produced from.
+
+\section{What is established and what is not}
+
+The release contains two different objects: a formally verified theorem and a written proof. They should be judged separately.
+
+\medskip
+\noindent
+\begin{tabularx}{\linewidth}{@{}L L@{}}
+\toprule
+\textbf{Claim} & \textbf{Status in this audit}\\
+\midrule
+The Lean challenge states Clay's (C) and (D) faithfully & Checked by reading, clause by clause (Section 2)\\
+The solution contains no \texttt{sorry}, added axioms or unsafe constructs & Checked by text search on a fresh clone (Section 3)\\
+(C) and (D) are proved in Lean & Conditional: holds if the project compiles and Comparator accepts it, trusting Mathlib's definitions\\
+The written proof is correct as written & Not certified by the formalization. Two intermediate results differ from what Lean checks (Section 4)\\
+\bottomrule
+\end{tabularx}
+\medskip
+
+For anyone evaluating AI-generated mathematics, the practical lesson is to ask two separate questions. Does the formal statement say what the problem says? Does the formal proof follow the written one? A compiling formalization answers neither question by itself.
+
+\section{Limitations and AI-assistance statement}\label{sec:lim}
+
+\paragraph{Limitations.}
+\begin{itemize}
+\item I did not compile the project. Recompiling requires the Mathlib cache and the Comparator tools named in the repository's \texttt{ComparatorChallenges/README.md}, then \texttt{lake exe comparator ComparatorChallenges/NavierStokes.json}.
+\item Statement fidelity depends on Mathlib's definitions of the Laplacian, gradient, Fr\'echet derivative, \texttt{ContDiffOn} and \texttt{MemLp}. They are standard, but this audit did not inspect them.
+\item For the paper's side of Section 4, I relied on the bounds as transcribed in~\cite{bch}. I checked the Lean side directly. I did not judge which of the two bounds is the sharper true statement.
+\item A text search cannot exclude every way of defeating a proof checker. Only compilation and the Comparator axiom check can.
+\end{itemize}
+
+\paragraph{AI assistance.} This audit was carried out with the help of an AI assistant (Anthropic's Claude), used to retrieve sources, inspect the repository and draft the text. Every claim was checked against the primary source cited. The repository checks were run on a fresh clone and can be reproduced with the commands in Section 3. The author is responsible for the content.
+
+\begin{thebibliography}{9}
+\bibitem{openai} OpenAI. \emph{On the Navier--Stokes Millennium Prize Problem}. 8 September 2026. \url{https://openai.com/index/navier-stokes-solution/}
+\bibitem{repo} OpenAI. \emph{NavierStokesAndEuler} (Lean~4 repository), commit \texttt{f9e8bc5}. \url{https://github.com/openai/NavierStokesAndEuler}
+\bibitem{clay} C.~L. Fefferman. \emph{Existence and Smoothness of the Navier--Stokes Equation}. Clay Mathematics Institute, official problem description with erratum. \url{https://www.claymath.org/wp-content/uploads/2022/06/navierstokes.pdf}
+\bibitem{bch} A.~Bastounis, F.~Circelli, A.~C.~Hansen. \emph{Navier--Stokes lost in translation: Why Lean verification of AI autoformalisation does not guarantee correct natural language proofs}. arXiv:2610.08144, 6 October 2026. \url{https://arxiv.org/abs/2610.08144}
+\end{thebibliography}
+
+\end{document}
